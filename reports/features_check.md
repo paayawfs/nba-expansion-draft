@@ -1,6 +1,6 @@
 # Milestone 3: features and leakage tests
 
-`data/processed/features.parquet` has one row for each of the 1,963 contracts. The price model reads 64 columns: 40 features, 12 of them kept for each of the last three seasons. The list is in `config/features.yaml`.
+`data/processed/features.parquet` has one row for each of the 1,963 contracts. The price model reads 61 columns: 37 features, 12 of them kept for each of the last three seasons. The list is in `config/features.yaml`.
 
 ## Features
 
@@ -10,9 +10,8 @@
 | Last season only | on-ball time, potential assists, creation, roll-man and off-screen shares, screen assists, deflections, contested shots, box-outs, rim defence, DPM offence and defence |
 | Profile | age, height, position, NBA seasons, years with team, same team |
 | Contract history | previous salary as % of cap, a missing flag, waived in the last year |
-| Injury | spells and days out over three years, a missing flag |
 | Team | win %, payroll as % of cap, average age by minutes, minutes at the player's position |
-| Built but off | draft pick, undrafted |
+| Built but off | draft pick, undrafted, injury spells and days over three years with a missing flag |
 
 There are no awards.
 
@@ -34,7 +33,7 @@ The main test deletes everything after a signing date from every source, rebuild
 
 ## Limits
 
-- **Injury log** ends on 12 January 2025. Injury spells and days are blank for all 2025 and 2026 signings, which are the test years. Share of games played still covers them.
+- **Injury log** ends on 12 January 2025. Injury spells and days are blank for all 2025 and 2026 signings, which are the test years, so these features were switched off in milestone 4. Share of games played still covers them.
 - **No NBA stats** for 250 of the 1,793 priced deals, mostly rookies and players from abroad.
 - **Hustle stats** start in 2016-17, so 2017 signings have one season of them.
 - **LEBRON and DPM** are today's versions of past values. Their authors may have tuned them on later seasons, which these tests cannot detect.

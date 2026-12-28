@@ -1,0 +1,10 @@
+# Expansion draft rules. Change them here, not in the code.
+draft_date: 2027-06-24        # assumed: just before 2027 free agency
+protected_slots: 8
+min_exposed: 1                # a team with few eligible players must still expose this many
+buyout_enabled: false         # reported league idea: give up three second-round picks to protect everyone
+ufa_eligible: false
+rfa_eligible: true
+option_players_eligible: true
+two_way_eligible: false       # assumption: there were no two-way deals at the last draft, in 2004
+later_season_weight: 0.25     # assumption: how much each season after 2027-28 counts next to 2027-28

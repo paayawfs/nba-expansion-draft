@@ -7,7 +7,8 @@ lagged:
            deflections_rel, contested_shots_rel, box_outs_rel, rim_fg_diff, o_dpm, d_dpm]
 profile: [age, height_in, position, nba_seasons, years_with_team, same_team]
 contract_history: [prev_salary_cap_pct, prev_salary_missing, waived_last_year]
-injury: [injury_spells_3y, injury_days_3y, injury_missing]
 team: [team_win_pct, team_payroll_cap_pct, team_age, team_position_minutes]
-# Built but switched off. Test with and without before deciding.
-optional: [draft_pick, undrafted]
+# Built but switched off.
+# Injury log: it ends in January 2025, so it is blank for every later signing and for today's players.
+# Draft slot: test with and without before deciding.
+optional: [draft_pick, undrafted, injury_spells_3y, injury_days_3y, injury_missing]

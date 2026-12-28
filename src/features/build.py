@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from src.ingest.contracts import OUT, RAW, ROOT, SEASON, load_feed, load_salaries, season_of
+from src.ingest.contracts import CURRENT, OUT, RAW, ROOT, SEASON, load_current, load_feed, load_salaries, season_of
 from src.ingest.names import norm
 
 SITE = RAW / "site_data"
@@ -83,18 +83,23 @@ def profiles(info, totals):
     return out
 
 
+TOTALS = ["PLAYER_ID", "year", "TEAM_ABBREVIATION", "GP", "W", "MIN", "AGE", "PLAYER_HEIGHT_INCHES", "DRAFT_NUMBER", "TS_PCT", "OffPoss",
+          "POTENTIAL_AST", "on-ball-time%", "O_LEBRON", "D_LEBRON", "DARKO_O_DPM", "DARKO_D_DPM", "Pos", "less_6ft_def_PLUSMINUS",
+          "less_6ft_def_FGA_LT_06"] + RATES + list(HUSTLE)
+
+
+def read_totals(paths):
+    t = pd.concat([pd.read_parquet(f).reindex(columns=TOTALS) for f in paths], ignore_index=True)
+    return t.rename(columns={"PLAYER_ID": "player_id", "year": "season", "TEAM_ABBREVIATION": "team"}).astype({"player_id": int})
+
+
 def load_sources():
     """Every input as a plain table, so a test can remove the future from it."""
     read = lambda n: pd.read_csv(SITE / f"{n}.csv", low_memory=False)
     src = {}
-    keep = ["PLAYER_ID", "year", "TEAM_ABBREVIATION", "GP", "W", "MIN", "AGE", "PLAYER_HEIGHT_INCHES", "DRAFT_NUMBER", "TS_PCT", "OffPoss",
-            "POTENTIAL_AST", "on-ball-time%", "O_LEBRON", "D_LEBRON", "DARKO_O_DPM", "DARKO_D_DPM", "Pos", "less_6ft_def_PLUSMINUS",
-            "less_6ft_def_FGA_LT_06"] + RATES + list(HUSTLE)
-    years = [pd.read_parquet(f) for f in sorted((RAW / "year_totals").glob("*.parquet"))]
-    tot = pd.concat([y.reindex(columns=keep) for y in years], ignore_index=True)
-    src["totals"] = tot.rename(columns={"PLAYER_ID": "player_id", "year": "season", "TEAM_ABBREVIATION": "team"}).astype({"player_id": int})
+    src["totals"] = read_totals(sorted((RAW / "year_totals").glob("*.parquet")))
     teams, info = fanspo_pages()
-    src["profile"] = profiles(info, src["totals"])
+    src["info"], src["profile"] = info, profiles(info, src["totals"])
     # Fanspo lists every team in a season but stops early in 2025-26, so the NBA's last team is added.
     src["stints"] = pd.concat([teams, src["totals"][["player_id", "season", "team"]]]).drop_duplicates()
     src["playtype"] = read("playtype").rename(columns={"PLAYER_ID": "player_id", "year": "season"})
@@ -107,6 +112,11 @@ def load_sources():
 
     feed = load_feed()
     sal, _, _, _, lookup, *_ = load_salaries(feed)
+    # The salary history stops last season. Pay for the season under way comes from the current contracts.
+    for pid, deals in load_current(lookup)[0].items():
+        now = [r["seasons"][CURRENT][0] for r in deals if not r["dead"] and CURRENT in r["seasons"]]
+        if now:
+            sal[(pid, CURRENT)] = (max(now), "current_contracts")
     src["salary"] = pd.DataFrame([(p, y, s) for (p, y), (s, _) in sal.items()], columns=["player_id", "season", "salary"])
     src["waivers"] = feed[feed.kind == "Waive"][["player_id", "date"]]
     a = pd.read_csv(RAW / "injuries/injuries_2010-2020.csv", parse_dates=["Date"])
@@ -182,7 +192,7 @@ def injury_features(log, pid, date):
     return spells, days, 0
 
 
-def build(rows, src):
+def build(rows, src, playoff_end=PLAYOFF_END):
     """Features for rows of the contracts table. In a sign-and-trade the team is the one that ends up with the player."""
     ps = player_seasons(src)
     teams, roster = team_seasons(src)
@@ -212,7 +222,7 @@ def build(rows, src):
             if not row and past and min(past) < y:  # had played before, then sat out: a true zero
                 f[f"minutes_lag{k}"] = f[f"games_share_lag{k}"] = 0.0
             played = f[f"minutes_lag{k}"] == f[f"minutes_lag{k}"]
-            if y == last and d <= PLAYOFF_END[y]:
+            if y == last and d <= playoff_end[y]:
                 f[f"playoff_minutes_lag{k}"] = np.nan  # playoffs still under way
                 f[f"o_dpm_lag{k}"] = f[f"d_dpm_lag{k}"] = np.nan  # DPM may count playoff games
             else:
@@ -252,7 +262,7 @@ def feature_columns(optional=False):
     """The columns the price model reads."""
     c = yaml.safe_load((ROOT / "config/features.yaml").read_text())
     cols = [f"{x}_lag{k}" for k in (1, 2, 3) for x in c["lagged"]["core"]] + [f"{x}_lag1" for x in c["lagged"]["detail"]]
-    for group in ("profile", "contract_history", "injury", "team"):
+    for group in ("profile", "contract_history", "team"):
         cols += c[group]
     return cols + (c["optional"] if optional else [])
 
