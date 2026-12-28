@@ -1,0 +1,136 @@
+"""Who each team could protect or lose in June 2027, what he is owed, and what he is worth."""
+import numpy as np
+import pandas as pd
+import yaml
+
+from src.features.build import HUSTLE, PLAYOFF_END, RATES, build, feature_columns, load_sources, profiles, read_totals
+from src.ingest.contracts import CURRENT, OUT, RAW, ROOT, load_feed
+from src.ingest.names import norm
+from src.models import price
+
+SITE = RAW / "site_data"
+FIRST = CURRENT + 1  # 2027-28, the first season a new team would pay for
+YEARS = range(FIRST, FIRST + 5)
+NICKNAMES = {"Mohamed Bamba": "Mo Bamba", "Cameron Thomas": "Cam Thomas"}
+label = lambda y: f"{y - 1}-{str(y)[2:]}"
+
+
+def rules():
+    return yaml.safe_load((ROOT / "config/rules.yaml").read_text())
+
+
+def current_players():
+    """Everyone under contract now, with his status and salary for each season from 2027-28."""
+    s = pd.read_csv(SITE / "nba_salaries.csv")
+    o = pd.read_csv(SITE / "nba_options.csv").drop_duplicates(["spotrac_id", "Team", "Player"])
+    d = s.merge(o[["spotrac_id", "Team", "Player"] + [label(y) for y in range(CURRENT, FIRST + 5)]], on=["spotrac_id", "Team", "Player"],
+                how="left", suffixes=("", "_code"), validate="many_to_one")
+    d = d[~d.Player.str.contains("WAIVED") & (d[label(CURRENT) + "_code"] != "D") & (d[label(FIRST) + "_code"] != "D")].copy()
+    now = pd.read_parquet(RAW / "current/totals_2027.parquet", columns=["PLAYER_ID", "PLAYER_NAME"])
+    feed = load_feed().dropna(subset=["name"])
+    ids = {**{norm(n): i for n, i in zip(feed.name, feed.player_id)}, **{norm(n): i for n, i in zip(now.PLAYER_NAME, now.PLAYER_ID)}}
+    ids.update({norm(a): ids[norm(b)] for a, b in NICKNAMES.items()})
+    d["player_id"] = d.nba_id.fillna(d.Player.map(norm).map(ids))
+    fix = pd.read_csv(ROOT / "config/status_overrides.csv").set_index(["player", "team"]).status
+    out = pd.DataFrame({"player_id": d.player_id, "player": d.Player, "team": d.Team, "salary_now": d[label(CURRENT)]})
+    clean = lambda v: None if str(v) in ("0", "0.0", "nan") else str(v)
+    out["status"] = [clean(v) for v in d[label(FIRST) + "_code"]]
+    out["status"] = [fix.get((p, t), c) for p, t, c in zip(out.player, out.team, out.status)]
+    out.loc[~(out.salary_now > 0), "status"] = "two-way"
+    out["status"] = out.status.fillna("signed").replace({"P": "player option", "T": "team option", "NG": "not guaranteed"})
+    for y in YEARS:
+        out[f"salary_{y}"] = d[label(y)].fillna(0)
+        out[f"code_{y}"] = [clean(v) for v in d[label(y) + "_code"]]
+    return out.reset_index(drop=True)
+
+
+def qualifying_offer(p, stats, cap):
+    """Estimated 2027-28 offer. First-round rates run from 140% (pick 1) to 160% (pick 30) of the last salary.
+
+    Starter status shifts some offers. It is judged on minutes alone: 2,000 this season at the current pace, or on average over two.
+    """
+    rate = lambda n: 1.40 + 0.20 * (n - 1) / 29
+    scale = {9: 7805900, 15: 6904203, 21: 5414034}  # fourth-year pay for those picks in the 2023 draft
+    at = {n: v * rate(n) for n, v in scale.items()}
+    starter = max(stats["now"], (stats["now"] + stats["last"]) / 2) >= 2000
+    pick, rookie = stats["pick"], stats["rookie_deal"]
+    if rookie and pick <= 30:
+        own = p.salary_now * rate(pick)
+        if pick <= 14 and not starter:
+            return min(own, at[15])
+        return max(own, at[9]) if pick >= 10 and starter else own
+    minimum = 2449421 * cap[FIRST] / cap[CURRENT] + 200000
+    return max(at[21] if starter else 0, 1.35 * p.salary_now, minimum)
+
+
+def season_on_pace(src):
+    """Add 2026-27 as if everyone keeps his pace to 82 games. The draft comes after the season, so a finished season is what teams would see."""
+    now = read_totals([RAW / "current/totals_2027.parquet"])
+    now["season"] = CURRENT
+    pace = 82 / now.groupby("team").GP.transform("max")
+    for c in ["GP", "W", "MIN", "OffPoss", "POTENTIAL_AST", "less_6ft_def_FGA_LT_06"] + RATES + list(HUSTLE):
+        now[c] = now[c] * pace
+    # DPM is not published for this season yet. Carry the last value; for rookies, read it off this season's LEBRON.
+    old = src["totals"].sort_values("season")
+    fit_on = old[(old.season == CURRENT - 1) & (old.MIN >= 500)]
+    for dpm, leb in (("DARKO_O_DPM", "O_LEBRON"), ("DARKO_D_DPM", "D_LEBRON")):
+        slope, base = np.polyfit(fit_on[leb], fit_on[dpm], 1)
+        now[dpm] = now.player_id.map(old.dropna(subset=[dpm]).groupby("player_id")[dpm].last()).fillna(base + slope * now[leb])
+    out = dict(src)
+    out["totals"] = pd.concat([src["totals"], now], ignore_index=True)
+    out["profile"] = profiles(src["info"], out["totals"])
+    out["stints"] = pd.concat([src["stints"], now[["player_id", "season", "team"]]]).drop_duplicates()
+    last = src["playoffs"][src["playoffs"].season == CURRENT - 1].assign(season=CURRENT)  # assume the same playoff minutes again
+    out["playoffs"] = pd.concat([src["playoffs"][src["playoffs"].season < CURRENT], last])
+    s = pd.read_csv(SITE / "nba_salaries.csv").drop_duplicates(["Player", "Team"])
+    pay = s.groupby("Team")[label(CURRENT)].sum().rename_axis("team").reset_index(name="cap_hit").assign(season=CURRENT)
+    out["payroll"] = pd.concat([src["payroll"][src["payroll"].season < CURRENT], pay])
+    return out
+
+
+def eligible(d, r):
+    bad = pd.Series(False, index=d.index)
+    for status, allowed in (("UFA", r["ufa_eligible"]), ("RFA", r["rfa_eligible"]), ("two-way", r["two_way_eligible"]),
+                            ("player option", r["option_players_eligible"]), ("team option", r["option_players_eligible"])):
+        bad |= (d.status == status) & (not allowed)
+    return ~bad
+
+
+def main():
+    r, d = rules(), current_players()
+    d["eligible"] = eligible(d, r)
+    pool = d[d.eligible].copy()
+    assert pool.player_id.notna().all(), pool[pool.player_id.isna()].player.tolist()
+    pool["player_id"] = pool.player_id.astype(int)
+    src = load_sources()
+    cap = dict(zip(src["cap"].season, src["cap"].cap))
+    now = season_on_pace(src)
+    t = now["totals"].set_index(["player_id", "season"])
+    pick, first = now["profile"].draft_pick, t.reset_index().groupby("player_id").season.min()
+    for i, p in pool[pool.status == "RFA"].iterrows():
+        stats = {"now": t.MIN.get((p.player_id, CURRENT), 0), "last": t.MIN.get((p.player_id, CURRENT - 1), 0),
+                 "pick": pick.get(p.player_id, 99), "rookie_deal": first.get(p.player_id, 0) >= CURRENT - 3 and p.salary_now > 4.5e6}
+        stats["pick"] = 99 if pd.isna(stats["pick"]) else stats["pick"]
+        pool.loc[i, f"salary_{FIRST}"] = qualifying_offer(p, stats, cap)
+    for y in YEARS:
+        pool[f"pct_{y}"] = pool[f"salary_{y}"] / cap[y]
+
+    rows = pool[["player_id", "team"]].assign(contract_id=pool.player_id.astype(str), signed_date=pd.Timestamp(r["draft_date"]), deal_type="standard",
+                                              start_season=FIRST, acquired_by_team_id=None)
+    deals, cols = price.load(), feature_columns()
+    predict = price.fit_lgb(deals, cols, yaml.safe_load(price.CONFIG.read_text())["lgb"])[0]
+    f = build(rows, now, {**PLAYOFF_END, CURRENT: pd.Timestamp("2027-06-20")})
+    # The same players judged only on seasons already finished, to see who depends on this season's first months.
+    g = build(rows.assign(signed_date=pd.Timestamp("2026-12-28")), src)
+    g[["years_with_team", "same_team"]] = f[["years_with_team", "same_team"]]
+    pool["price"], pool["price_last_season"] = predict(f), predict(g)
+    pool["minutes"], pool["games_share"] = f.minutes_lag1.fillna(0).to_numpy(), f.games_share_lag1.fillna(0).to_numpy()
+    pool["minutes_last_season"], pool["age"] = f.minutes_lag2.fillna(0).to_numpy(), f.age.to_numpy()
+    pool["seasons_finished"] = g.nba_seasons.to_numpy()
+    pool.to_parquet(OUT / "draft_pool.parquet", index=False)
+    d.to_parquet(OUT / "current_players.parquet", index=False)
+    print("players", len(d), d.status.value_counts().to_dict(), "eligible", len(pool))
+
+
+if __name__ == "__main__":
+    main()

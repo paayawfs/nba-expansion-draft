@@ -1,0 +1,99 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.draft import pool as dp
+from src.draft.protect import protect, score, season_values
+from src.ingest.contracts import OUT
+
+R = dp.rules()
+POOL = pd.read_parquet(OUT / "protection.parquet")
+ALL = pd.read_parquet(OUT / "current_players.parquet")
+
+
+def test_no_team_protects_too_many():
+    assert (POOL.groupby("team").protected.sum() <= R["protected_slots"]).all() and POOL.team.nunique() == 30
+
+
+def test_every_team_exposes_enough():
+    assert ((~POOL.protected).groupby(POOL.team).sum() >= R["min_exposed"]).all()
+
+
+def test_small_team_still_exposes_someone():
+    p = pd.DataFrame({"team": ["AAA"] * 5, "player_id": range(5)})
+    assert protect(p, pd.Series(range(5)), {"protected_slots": 8, "min_exposed": 1}).sum() == 4
+    assert protect(p, pd.Series(range(5)), {"protected_slots": 2, "min_exposed": 1}).tolist() == [False, False, False, True, True]
+
+
+def test_no_free_agents_or_two_way_players():
+    assert not POOL.status.isin(["UFA", "two-way"]).any()
+    assert "Tidjane Salaun" not in set(POOL.player)
+
+
+def test_rules_file_controls_who_is_eligible():
+    assert dp.eligible(ALL, R).sum() == len(POOL)
+    assert not (dp.eligible(ALL, {**R, "rfa_eligible": False}) & (ALL.status == "RFA")).any()
+    assert (dp.eligible(ALL, {**R, "two_way_eligible": True}) & (ALL.status == "two-way")).any()
+
+
+def test_each_player_appears_once_with_a_salary_and_price():
+    assert POOL.player_id.is_unique
+    assert (POOL[f"pct_{dp.FIRST}"] > 0).all() and POOL.price.between(0, 0.6).all()
+
+
+def player(price, pcts, codes):
+    d = {"price": price}
+    for i, y in enumerate(dp.YEARS):
+        d[f"pct_{y}"], d[f"code_{y}"] = (pcts + [0] * 5)[i], (codes + [None] * 5)[i]
+    return next(pd.DataFrame([d]).itertuples())
+
+
+def test_later_seasons_follow_the_options():
+    v = lambda *a: season_values(player(*a), 0.4, 0.015)
+    assert len(v(0.05, [0.2, 0.2, 0.2], [])) == 3  # bad money that is guaranteed all counts
+    assert len(v(0.05, [0.2, 0.2], [None, "P"])) == 2  # an overpaid player takes his option
+    assert len(v(0.30, [0.2, 0.2], [None, "P"])) == 1  # an underpaid one leaves
+    assert len(v(0.05, [0.2, 0.2], [None, "T"])) == 1  # a team drops a bad option
+    assert len(v(0.30, [0.2, 0.2], [None, "T"])) == 2  # and keeps a good one
+
+
+def test_long_bad_deals_score_below_short_ones():
+    p = pd.DataFrame([player(0.05, [0.2], []), player(0.05, [0.2, 0.2, 0.2], [])])
+    s = score(p, 0.4, 0.015, 0.25)
+    assert s[1] < s[0]
+
+
+def test_option_prices_only_use_earlier_deals(monkeypatch):
+    from src.draft import weights
+    from src.models import price
+    seen = []
+
+    def spy(past, cols, best):
+        seen.append(past.signed_date.max())
+        return lambda g: (seen.append(g.decision_date.min()), np.full(len(g), 0.05))[1], []
+
+    monkeypatch.setattr(price, "fit_lgb", spy)
+    x = pd.read_parquet(OUT / "team_options.parquet")
+    monkeypatch.setattr(weights, "build", lambda rows, src: rows[["contract_id", "player_id", "signed_date"]])
+    d = weights.decisions(None, price.load())
+    assert all(a < b for a, b in zip(seen[::2], seen[1::2])) and len(seen) >= 16
+    assert not d.resigned.any() and len(d) < len(x)
+
+
+def test_learning_recovers_a_known_weight():
+    from src.draft.weights import fit
+    rng = np.random.default_rng(0)
+    x = pd.DataFrame({"price": rng.uniform(0, 0.2, 20000), "salary_pct": rng.uniform(0, 0.2, 20000)})
+    z = 50 * x.price - 25 * x.salary_pct - 0.5
+    x["exercised"] = (rng.uniform(size=len(x)) < 1 / (1 + np.exp(-z))).astype(int)
+    w = fit(x, ["price", "salary_pct"])
+    assert -w["salary_pct"] / w["price"] == pytest.approx(0.5, abs=0.05)
+
+
+def test_qualifying_offers():
+    cap = {2027: 164961000, 2028: 176000000}
+    row = lambda s: pd.Series({"salary_now": s})
+    q = lambda s, **k: dp.qualifying_offer(row(s), {"now": 0, "last": 0, "pick": 99, "rookie_deal": False, **k}, cap)
+    assert q(5031669, pick=26, rookie_deal=True) == pytest.approx(5031669 * (1.4 + 0.2 * 25 / 29))
+    assert q(13585523, pick=3, rookie_deal=True) < q(13585523, pick=3, rookie_deal=True, now=2500)
+    assert q(2411090) == pytest.approx(2411090 * 1.35)
