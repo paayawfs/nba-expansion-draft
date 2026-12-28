@@ -106,6 +106,32 @@ def test_option_prices_only_use_earlier_deals(monkeypatch):
     assert not d.resigned.any() and len(d) < len(x)
 
 
+def test_fourth_year_counts_only_for_third_year_options():
+    from src.draft.weights import season_after
+    x = pd.DataFrame({"player_id": [1, 1, 2], "start_season": [2024, 2025, 2024], "rookie_scale": [True, True, False],
+                      "price": [0.05, 0.06, 0.05], "growth": [0.02, 0.02, 0.02], "salary_pct": [0.02, 0.03, 0.02]})
+    rookies = pd.DataFrame({"player_id": [1], "season": [2023], "seasons_in": [1]})  # entered in 2022, so 2024 is his third year
+    out = season_after(x, x, rookies)
+    assert out.next_price.tolist() == pytest.approx([0.07, 0, 0]) and out.next_salary.tolist() == pytest.approx([0.03, 0, 0])
+
+
+def test_learning_counts_a_later_season_as_the_score_does():
+    from src.draft.weights import charge
+    count = json.loads((OUT / "later.json").read_text())["weights"][0]
+    x = pd.DataFrame({"price": [0.10], "salary_pct": [0.04], "next_price": [0.12], "next_salary": [0.06], "years_with_team": [2]})
+    both, alone = charge(x, None).iloc[0], player(0.10, [0.04, 0.06], [None, "T"])._replace(growth_1=0.02)
+    learned = both.price - 0.3 * both.salary_pct
+    assert total(pd.DataFrame([alone]), 0.3, 1, 0.0, count)[0] == pytest.approx(learned)
+
+
+def test_saved_weights_come_from_decisions_with_the_fourth_year():
+    from src.draft.weights import charge, fit
+    x, w = pd.read_parquet(OUT / "option_prices.parquet"), json.loads((OUT / "weights.json").read_text())
+    assert (x.next_salary > 0).sum() > 200
+    again = fit(charge(x, w["rule"]), ["price", "salary_pct", "upside", "rookie_scale"])
+    assert again["upside"] / again["price"] == pytest.approx(w["gamma"], rel=1e-3)
+
+
 def test_learning_recovers_a_known_weight():
     from src.draft.weights import fit
     rng = np.random.default_rng(0)

@@ -4,6 +4,9 @@ chance of keeping = logistic(a * predicted price + g * upside - b * salary + c *
 alpha = b / a: how many points of worth one point of salary cancels out.
 gamma = g / a: how many points of worth now one point of upside is worth.
 upside = predicted second contract - predicted price, for players on rookie deals. Zero for everyone else.
+
+Keeping a rookie for his third year also keeps the right to his fourth. That year is added to price and salary, counted the way
+the protection score counts a later season. Without it, its value would be credited to upside and then counted again in the score.
 """
 import json
 from itertools import product
@@ -70,8 +73,25 @@ def forgiven(salary, worth, seasons, rule):
 
 
 def charge(x, rule):
-    """Salary as teams seem to see it: nothing for a player they are invested in, unless his deal is bad enough."""
-    return x if rule is None else x.assign(salary_pct=x.salary_pct.where(~forgiven(x.salary_pct, x.price, x.years_with_team, rule), 0.0))
+    """Everything the option keeps, with the season after it added. Salary is waived for a player the team is invested in, if a rule says so."""
+    pay = {}
+    for salary, worth in (("salary_pct", "price"), ("next_salary", "next_price")):
+        waived = forgiven(x[salary], x[worth], x.years_with_team, rule) if rule else pd.Series(False, x.index)
+        pay[salary] = x[salary].where(~waived, 0.0)
+    count = json.loads((OUT / "later.json").read_text())["weights"][0]
+    return x.assign(price=x.price + count * x.next_price, salary_pct=pay["salary_pct"] + count * pay["next_salary"])
+
+
+def season_after(x, options, rookies):
+    """Expected worth and salary in the fourth year, for third-year rookie options. Zero for every other option.
+
+    The salary is the option's own times the usual step between the two years, which the rookie scale sets.
+    """
+    entered = (rookies.season - rookies.seasons_in).groupby(rookies.player_id).min()
+    third = x.rookie_scale.astype(bool) & (x.start_season - x.player_id.map(entered) == 2)
+    pay = options[options.rookie_scale].drop_duplicates(["player_id", "start_season"]).set_index(["player_id", "start_season"]).salary_pct
+    step = (pay.reindex(pd.MultiIndex.from_arrays([x.player_id, x.start_season + 1])).to_numpy() / x.salary_pct)[third].median()
+    return x.assign(next_price=(x.price + x.growth).clip(lower=0).where(third, 0.0), next_salary=(x.salary_pct * step).where(third, 0.0))
 
 
 def loss(x, w):
@@ -83,7 +103,7 @@ def choose_rule(x, cols):
     """The cut-offs that best predict each year's decisions from the other years. None if no rule beats having none."""
     score = lambda z: sum(loss(z[z.year == y], fit(z[z.year != y], cols)).sum() for y in z.year.unique())
     tried = [(score(charge(x, r)), i, r) for i, r in enumerate(RULES) if forgiven(x.salary_pct, x.price, x.years_with_team, r).any()]
-    best, none = min(tried), score(x)
+    best, none = min(tried), score(charge(x, None))
     return (best[2], float(none - best[0])) if best[0] < none else (None, 0.0)
 
 
@@ -124,10 +144,12 @@ def main():
     x["growth"] = potential.growth(potential.seasons_played(src), deals, x)
     print("no forecast, left out:", int(x.growth.isna().sum()))
     x = x[x.growth.notna()].reset_index(drop=True)
-    second = second_contract.at_decisions(pd.read_parquet(OUT / "rookie_stats.parquet"), x)
+    rookies = pd.read_parquet(OUT / "rookie_stats.parquet")
+    x = season_after(x, pd.read_parquet(OUT / "team_options.parquet"), rookies)
+    second = second_contract.at_decisions(rookies, x)
     x["upside"] = (second - x.price).where(x.rookie_scale, 0.0)
     assert x.upside.notna().all()
-    x[["contract_id", "player_id", "team", "decision_date", "year", "rookie_scale", "salary_pct", "price", "growth", "upside", "years_with_team", "exercised"]].to_parquet(OUT / "option_prices.parquet", index=False)
+    x[["contract_id", "player_id", "team", "decision_date", "year", "rookie_scale", "salary_pct", "price", "growth", "upside", "next_price", "next_salary", "years_with_team", "exercised"]].to_parquet(OUT / "option_prices.parquet", index=False)
     out = learn(x)
     (OUT / "weights.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))
