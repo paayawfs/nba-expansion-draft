@@ -3,7 +3,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from src.features.build import HUSTLE, PLAYOFF_END, RATES, build, feature_columns, load_sources, profiles, read_totals
+from src.draft import injury, potential, second_contract
+from src.features.build import HUSTLE, PLAYOFF_END, RATES, build, load_sources, profiles, read_totals
 from src.ingest.contracts import CURRENT, OUT, RAW, ROOT, load_feed
 from src.ingest.names import norm
 from src.models import price
@@ -88,6 +89,39 @@ def season_on_pace(src):
     return out
 
 
+def growth(f, now, deals):
+    """Expected change in worth for each player, one to four years after the draft, and his predicted second contract."""
+    h = pd.read_parquet(OUT / "worth_history.parquet")
+    files = sorted((RAW / "year_totals").glob("*.parquet")) + [RAW / "current/totals_2027.parquet"]
+    skill, t = potential.skills(files).set_index(["player_id", "season"]), now["totals"].set_index(["player_id", "season"])
+    for a, b in (("mins", "MIN"), ("o_dpm", "DARKO_O_DPM"), ("d_dpm", "DARKO_D_DPM")):  # full-season minutes, carried DPM
+        skill[a] = t[b].reindex(skill.index)
+    pro = now["profile"].assign(entered=potential.entered(now["profile"], now["totals"]))
+    today = potential.describe(f, pro, CURRENT, potential.worth_model(deals)(f), skill.reset_index(), pd.read_parquet(OUT / "prospects.parquet"))
+    grow = potential.fit_growth(potential.pairs(h, CURRENT - 1))
+    seen = potential.add_past_worth(pd.concat([h, today], ignore_index=True))
+    ahead = [potential.forecast(grow, seen[seen.season == s]).reindex(f.player_id) for s in (CURRENT, CURRENT - 1)]
+    past = pd.read_parquet(OUT / "rookie_stats.parquet")
+    per = f.set_index("player_id")[["pts36_lag1", "reb36_lag1", "ast36_lag1"]].reset_index().assign(last_season=CURRENT)
+    today = second_contract.stats(seen[seen.season == CURRENT].dropna(subset=["pick"]), per)
+    today["best_minutes"] = today.minutes.clip(lower=today.player_id.map(past.groupby("player_id").minutes.max()).fillna(0))
+    predict = second_contract.fit(second_contract.examples(past, pd.read_parquet(OUT / "second_contracts.parquet").set_index("player_id")))
+    for a, x in zip(ahead, (today, past[past.season == CURRENT - 1])):
+        a["second"] = pd.Series(predict(x), x.player_id.to_numpy()).reindex(a.index)
+    return ahead
+
+
+def seasons_with(pid, team, stints):
+    """Straight seasons with his team up to now. A season he missed entirely does not break the run."""
+    mine = stints[stints.player_id == pid].groupby("season").team.agg(set)
+    n = 0
+    for season in sorted(mine.index, reverse=True):
+        if team not in mine[season]:
+            break
+        n += 1
+    return n
+
+
 def eligible(d, r):
     bad = pd.Series(False, index=d.index)
     for status, allowed in (("UFA", r["ufa_eligible"]), ("RFA", r["rfa_eligible"]), ("two-way", r["two_way_eligible"]),
@@ -117,13 +151,34 @@ def main():
 
     rows = pool[["player_id", "team"]].assign(contract_id=pool.player_id.astype(str), signed_date=pd.Timestamp(r["draft_date"]), deal_type="standard",
                                               start_season=FIRST, acquired_by_team_id=None)
-    deals, cols = price.load(), feature_columns()
-    predict = price.fit_lgb(deals, cols, yaml.safe_load(price.CONFIG.read_text())["lgb"])[0]
+    deals = price.load()
+    predict = potential.worth_model(deals)  # production only, without previous salary
     f = build(rows, now, {**PLAYOFF_END, CURRENT: pd.Timestamp("2027-06-20")})
     # The same players judged only on seasons already finished, to see who depends on this season's first months.
     g = build(rows.assign(signed_date=pd.Timestamp("2026-12-28")), src)
     g[["years_with_team", "same_team"]] = f[["years_with_team", "same_team"]]
     pool["price"], pool["price_last_season"] = predict(f), predict(g)
+    ahead, before = growth(f, now, deals)
+    before = before.where(before.notna(), ahead)  # rookies have no finished season to forecast from
+    hurt = injury.learned()
+    well = injury.when_healthy(rows.reset_index(drop=True), f, now, injury.seasons_back(f, hurt["cut"]))
+    pool["price_before_injury_rule"], pool["hurt"] = pool.price, np.isin(np.arange(len(pool)), well.index)
+    if len(well):
+        w = injury.recovery(f.age[well.index], hurt["line"])
+        fixed = pool.price.to_numpy().copy()
+        fixed[well.index] += w * (predict(well) - fixed[well.index])
+        pool["price"] = fixed
+        ahead.iloc[well.index] += (before.iloc[well.index] - ahead.iloc[well.index]).fillna(0).mul(w, axis=0)
+    pool["seasons_with_team"] = [seasons_with(p.player_id, p.team, now["stints"]) for p in pool.itertuples()]
+    for c in ahead:
+        pool[c], pool[f"{c}_last_season"] = ahead[c].to_numpy(), before[c].to_numpy()
+    # First-round picks from 2024 to 2026 are still on their rookie deals in 2027-28. Those from 2023 are not.
+    pro = now["profile"].assign(entered=potential.entered(now["profile"], now["totals"])).reindex(pool.player_id)
+    pool["rookie_deal"] = ((pro.draft_pick <= 30) & pro.entered.between(CURRENT - 2, CURRENT)).to_numpy()
+    # Second contracts are learned from first-round picks, so nobody else gets one.
+    for tail in ("", "_last_season"):
+        pool[f"second{tail}"] = pool[f"second{tail}"].where(pool.rookie_deal)
+        pool[f"upside{tail}"] = (pool[f"second{tail}"] - pool[f"price{tail}"]).fillna(0)
     pool["minutes"], pool["games_share"] = f.minutes_lag1.fillna(0).to_numpy(), f.games_share_lag1.fillna(0).to_numpy()
     pool["minutes_last_season"], pool["age"] = f.minutes_lag2.fillna(0).to_numpy(), f.age.to_numpy()
     pool["seasons_finished"] = g.nba_seasons.to_numpy()
