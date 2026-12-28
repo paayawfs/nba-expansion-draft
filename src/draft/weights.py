@@ -6,6 +6,7 @@ gamma = g / a: how many points of worth now one point of upside is worth.
 upside = predicted second contract - predicted price, for players on rookie deals. Zero for everyone else.
 """
 import json
+from itertools import product
 
 import numpy as np
 import pandas as pd
@@ -14,7 +15,7 @@ from scipy.optimize import minimize
 from scipy.stats import rankdata
 
 from src.draft import potential, second_contract
-from src.features.build import build, feature_columns, load_sources
+from src.features.build import build, load_sources
 from src.ingest.contracts import OUT
 from src.models import price
 
@@ -28,7 +29,8 @@ def decisions(src, deals):
     x["year"] = x.decision_date.dt.year
     f = build(x, src).drop(columns=["player_id", "signed_date"])
     x = x.merge(f, on="contract_id", validate="one_to_one")
-    best, cols = yaml.safe_load(price.CONFIG.read_text())["lgb"], feature_columns()
+    # Production only: without his previous salary, so a player gets no credit for having been paid a lot.
+    best, cols = yaml.safe_load(price.CONFIG.read_text())["lgb"], potential.NO_SALARY
     x["price"] = np.nan
     # One model for each batch of decisions, trained on what was signed before the batch began.
     for _, g in x.groupby([x.year, x.decision_date.dt.month >= 9]):
@@ -59,8 +61,41 @@ def auc(y, s):
     return float((r[y == 1].sum() - n * (n + 1) / 2) / (n * (len(y) - n)))
 
 
+RULES = [dict(zip(("salary", "seasons", "gap"), c)) for c in product((0, .03, .05, .08, .1, .15), (1, 2, 3), (0, .02, .04, .06, .08, .1))]
+
+
+def forgiven(salary, worth, seasons, rule):
+    """Players a team is invested in: paid enough, there long enough, and not overpaid by more than the gap."""
+    return (salary >= rule["salary"]) & (seasons >= rule["seasons"]) & (salary - worth <= rule["gap"])
+
+
+def charge(x, rule):
+    """Salary as teams seem to see it: nothing for a player they are invested in, unless his deal is bad enough."""
+    return x if rule is None else x.assign(salary_pct=x.salary_pct.where(~forgiven(x.salary_pct, x.price, x.years_with_team, rule), 0.0))
+
+
+def loss(x, w):
+    p = chance(x, w)
+    return -np.log(np.where(x.exercised == 1, p, 1 - p))
+
+
+def choose_rule(x, cols):
+    """The cut-offs that best predict each year's decisions from the other years. None if no rule beats having none."""
+    score = lambda z: sum(loss(z[z.year == y], fit(z[z.year != y], cols)).sum() for y in z.year.unique())
+    tried = [(score(charge(x, r)), i, r) for i, r in enumerate(RULES) if forgiven(x.salary_pct, x.price, x.years_with_team, r).any()]
+    best, none = min(tried), score(x)
+    return (best[2], float(none - best[0])) if best[0] < none else (None, 0.0)
+
+
 def learn(x):
     full = ["price", "salary_pct", "upside", "rookie_scale"]
+    raw = x
+    # Trying many cut-offs always finds one that looks good. Keep it only if one chosen on early years also predicts later ones better.
+    old, new = raw[raw.year < CHECK_FROM], raw[raw.year >= CHECK_FROM]
+    early, (candidate, gain) = choose_rule(old, full)[0], choose_rule(raw, full)
+    later_loss = lambda r: float(loss(charge(new, r), fit(charge(old, r), full)).mean())
+    rule = candidate if early and later_loss(early) < later_loss(None) else None
+    x = charge(raw, rule)
     w = fit(x, full)
     rng, ids = np.random.default_rng(0), x.player_id.unique()
     groups = {p: g for p, g in x.groupby("player_id")}
@@ -70,13 +105,13 @@ def learn(x):
         ratio.append(-b["salary_pct"] / b["price"] if b["price"] > 0 else np.nan)
         grow.append(b["upside"] / b["price"] if b["price"] > 0 else np.nan)
     out = {"decisions": len(x), "declined": int((x.exercised == 0).sum()), "weights": w, "alpha": -w["salary_pct"] / w["price"],
-           "alpha_range": [float(v) for v in np.nanpercentile(ratio, [2.5, 97.5])], "gamma": w["upside"] / w["price"], "gamma_range": [float(v) for v in np.nanpercentile(grow, [2.5, 97.5])], "failed_resamples": int(np.isnan(ratio).sum())}
-    old, new = x[x.year < CHECK_FROM], x[x.year >= CHECK_FROM]
+           "alpha_range": [float(v) for v in np.nanpercentile(ratio, [2.5, 97.5])], "gamma": w["upside"] / w["price"], "gamma_range": [float(v) for v in np.nanpercentile(grow, [2.5, 97.5])], "rule": rule, "rule_tried": candidate, "rule_gain": gain, "failed_resamples": int(np.isnan(ratio).sum())}
     y = new.exercised.to_numpy()
     ll = lambda p: float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
     out["check"] = {"n": len(new), "declined": int((y == 0).sum())}
-    for name, cols in {"learned": full, "growth_for_all": ["price", "salary_pct", "growth", "rookie_scale"], "no_potential": ["price", "salary_pct", "rookie_scale"], "price_only": ["price", "rookie_scale"], "salary_only": ["salary_pct", "rookie_scale"], "rookie_scale_only": ["rookie_scale"]}.items():
-        p = chance(new, fit(old, cols))
+    for name, cols in {"learned": full, "with_rule": full, "growth_for_all": ["price", "salary_pct", "growth", "rookie_scale"], "no_potential": ["price", "salary_pct", "rookie_scale"], "price_only": ["price", "rookie_scale"], "salary_only": ["salary_pct", "rookie_scale"], "rookie_scale_only": ["rookie_scale"]}.items():
+        use = early if name == "with_rule" or (name == "learned" and rule) else None
+        p = chance(charge(new, use), fit(charge(old, use), cols))
         out["check"][name] = {"auc": auc(y, p), "log_loss": ll(p)}
         for k, g in new.assign(p=p).groupby("rookie_scale"):
             out["check"][name]["auc_rookie_scale" if k else "auc_other"] = auc(g.exercised.to_numpy(), g.p)
@@ -92,7 +127,7 @@ def main():
     second = second_contract.at_decisions(pd.read_parquet(OUT / "rookie_stats.parquet"), x)
     x["upside"] = (second - x.price).where(x.rookie_scale, 0.0)
     assert x.upside.notna().all()
-    x[["contract_id", "player_id", "team", "decision_date", "year", "rookie_scale", "salary_pct", "price", "growth", "upside", "exercised"]].to_parquet(OUT / "option_prices.parquet", index=False)
+    x[["contract_id", "player_id", "team", "decision_date", "year", "rookie_scale", "salary_pct", "price", "growth", "upside", "years_with_team", "exercised"]].to_parquet(OUT / "option_prices.parquet", index=False)
     out = learn(x)
     (OUT / "weights.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))

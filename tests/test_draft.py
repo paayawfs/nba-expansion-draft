@@ -1,9 +1,11 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from src.draft import pool as dp
-from src.draft.protect import protect, score, season_values
+from src.draft.protect import protect, season_values, total
 from src.ingest.contracts import OUT
 
 R = dp.rules()
@@ -42,7 +44,7 @@ def test_each_player_appears_once_with_a_salary_and_price():
 
 
 def player(price, pcts, codes):
-    d = {"price": price, "upside": 0.0, **{f"growth_{k}": 0.0 for k in (1, 2, 3, 4)}}
+    d = {"price": price, "upside": 0.0, "seasons_with_team": 3, **{f"growth_{k}": 0.0 for k in (1, 2, 3, 4)}}
     for i, y in enumerate(dp.YEARS):
         d[f"pct_{y}"], d[f"code_{y}"] = (pcts + [0] * 5)[i], (codes + [None] * 5)[i]
     return next(pd.DataFrame([d]).itertuples())
@@ -57,9 +59,33 @@ def test_later_seasons_follow_the_options():
     assert len(v(0.30, [0.2, 0.2], [None, "T"])) == 2  # and keeps a good one
 
 
+def test_investment_rule_forgives_all_but_a_bad_contract():
+    pool, rule = pd.DataFrame([player(0.20, [0.21], []), player(0.20, [0.30], [])]), {"salary": 0.05, "seasons": 1, "gap": 0.02}
+    plain, kept = total(pool, 0.4, 1, 0.015, 0.25), total(pool, 0.4, 1, 0.015, 0.25, rule=rule)
+    assert kept[0] == pytest.approx(0.185) and kept[0] > plain[0]
+    assert kept[1] == pytest.approx(plain[1])
+
+
+def test_investment_rule_is_used_only_if_it_predicts_later_years():
+    w = json.loads((OUT / "weights.json").read_text())
+    better = w["check"]["with_rule"]["log_loss"] < w["check"]["learned"]["log_loss"]
+    assert better or w["rule"] is None
+
+
+def test_later_seasons_count_less_and_come_from_data():
+    v = json.loads((OUT / "later.json").read_text())
+    assert v["weights"] == sorted(v["weights"], reverse=True) and all(0 < x < 1 for x in v["weights"])
+    assert not {"later_season_weight", "invested_salary", "bad_contract_gap"} & set(R)
+
+
+def test_a_missed_season_does_not_break_the_run():
+    s = pd.DataFrame({"player_id": 1, "season": [2022, 2023, 2024, 2025, 2027], "team": ["SAC", "IND", "IND", "IND", "IND"]})
+    assert dp.seasons_with(1, "IND", s) == 4 and dp.seasons_with(1, "SAC", s) == 0
+
+
 def test_long_bad_deals_score_below_short_ones():
     p = pd.DataFrame([player(0.05, [0.2], []), player(0.05, [0.2, 0.2, 0.2], [])])
-    s = score(p, 0.4, 1, 0.015, 0.25)
+    s = total(p, 0.4, 1, 0.015, 0.25)
     assert s[1] < s[0]
 
 

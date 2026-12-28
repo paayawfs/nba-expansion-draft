@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from src.draft import potential, second_contract as sc
-from src.draft.protect import score
+from src.draft.protect import total
 from src.ingest.contracts import CURRENT, OUT
 from src.models import price
 
@@ -102,5 +102,5 @@ def test_upside_is_for_rookie_deals_only():
 
 def test_upside_raises_the_score_by_its_weight():
     up = POOL.assign(upside=POOL.upside + 0.1)
-    gain = score(up, 0.4, 1.1, 0.015, 0.25) - score(POOL, 0.4, 1.1, 0.015, 0.25)
+    gain = total(up, 0.4, 1.1, 0.015, 0.25) - total(POOL, 0.4, 1.1, 0.015, 0.25)
     assert gain.to_numpy() == pytest.approx(0.11)

@@ -3,8 +3,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from src.draft import potential, second_contract
-from src.features.build import HUSTLE, PLAYOFF_END, RATES, build, feature_columns, load_sources, profiles, read_totals
+from src.draft import injury, potential, second_contract
+from src.features.build import HUSTLE, PLAYOFF_END, RATES, build, load_sources, profiles, read_totals
 from src.ingest.contracts import CURRENT, OUT, RAW, ROOT, load_feed
 from src.ingest.names import norm
 from src.models import price
@@ -111,6 +111,17 @@ def growth(f, now, deals):
     return ahead
 
 
+def seasons_with(pid, team, stints):
+    """Straight seasons with his team up to now. A season he missed entirely does not break the run."""
+    mine = stints[stints.player_id == pid].groupby("season").team.agg(set)
+    n = 0
+    for season in sorted(mine.index, reverse=True):
+        if team not in mine[season]:
+            break
+        n += 1
+    return n
+
+
 def eligible(d, r):
     bad = pd.Series(False, index=d.index)
     for status, allowed in (("UFA", r["ufa_eligible"]), ("RFA", r["rfa_eligible"]), ("two-way", r["two_way_eligible"]),
@@ -140,8 +151,8 @@ def main():
 
     rows = pool[["player_id", "team"]].assign(contract_id=pool.player_id.astype(str), signed_date=pd.Timestamp(r["draft_date"]), deal_type="standard",
                                               start_season=FIRST, acquired_by_team_id=None)
-    deals, cols = price.load(), feature_columns()
-    predict = price.fit_lgb(deals, cols, yaml.safe_load(price.CONFIG.read_text())["lgb"])[0]
+    deals = price.load()
+    predict = potential.worth_model(deals)  # production only, without previous salary
     f = build(rows, now, {**PLAYOFF_END, CURRENT: pd.Timestamp("2027-06-20")})
     # The same players judged only on seasons already finished, to see who depends on this season's first months.
     g = build(rows.assign(signed_date=pd.Timestamp("2026-12-28")), src)
@@ -149,6 +160,16 @@ def main():
     pool["price"], pool["price_last_season"] = predict(f), predict(g)
     ahead, before = growth(f, now, deals)
     before = before.where(before.notna(), ahead)  # rookies have no finished season to forecast from
+    hurt = injury.learned()
+    well = injury.when_healthy(rows.reset_index(drop=True), f, now, injury.seasons_back(f, hurt["cut"]))
+    pool["price_before_injury_rule"], pool["hurt"] = pool.price, np.isin(np.arange(len(pool)), well.index)
+    if len(well):
+        w = injury.recovery(f.age[well.index], hurt["line"])
+        fixed = pool.price.to_numpy().copy()
+        fixed[well.index] += w * (predict(well) - fixed[well.index])
+        pool["price"] = fixed
+        ahead.iloc[well.index] += (before.iloc[well.index] - ahead.iloc[well.index]).fillna(0).mul(w, axis=0)
+    pool["seasons_with_team"] = [seasons_with(p.player_id, p.team, now["stints"]) for p in pool.itertuples()]
     for c in ahead:
         pool[c], pool[f"{c}_last_season"] = ahead[c].to_numpy(), before[c].to_numpy()
     # First-round picks from 2024 to 2026 are still on their rookie deals in 2027-28. Those from 2023 are not.

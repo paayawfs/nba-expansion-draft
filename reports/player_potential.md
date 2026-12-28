@@ -23,23 +23,23 @@ It beats worth plus growth by 0.39 points (95% range 0.08 to 0.72). After one se
 
 ### Highest predictions for players on rookie deals now
 
-| Player | Worth now | Predicted second contract | 2027-28 salary |
+| Player | Production salary now | Predicted second contract | 2027-28 salary |
 |---|---|---|---|
 | Cooper Flagg, DAL | 24% | 35% | 9% |
-| Dylan Harper, SAS | 24% | 29% | 8% |
+| Kon Knueppel, CHA | 20% | 29% | 6% |
+| Dylan Harper, SAS | 22% | 29% | 8% |
 | Stephon Castle, SAS | 24% | 28% | 7% |
-| Darryn Peterson, UTA | 13% | 23% | 8% |
-| AJ Dybantsa, WAS | 14% | 23% | 9% |
-| Darius Acuff, SAC | 14% | 22% | 5% |
-| Cameron Boozer, MEM | 9% | 22% | 7% |
+| Darryn Peterson, UTA | 10% | 23% | 8% |
+| AJ Dybantsa, WAS | 11% | 23% | 9% |
+| Darius Acuff, SAC | 11% | 22% | 5% |
+| Cameron Boozer, MEM | 6% | 22% | 7% |
 | Cedric Coward, MEM | 19% | 22% | 4% |
-| Kon Knueppel, CHA | 14% | 21% | 6% |
-| VJ Edgecombe, PHI | 19% | 21% | 7% |
-| Aday Mara, OKC | 9% | 19% | 3% |
-| Yaxel Lendeborg, GSW | 14% | 19% | 4% |
-| Caleb Wilson, CHI | 14% | 19% | 6% |
-| Reed Sheppard, HOU | 13% | 17% | 8% |
-| Keaton Wagler, LAC | 9% | 17% | 6% |
+| VJ Edgecombe, PHI | 18% | 21% | 7% |
+| Aday Mara, OKC | 8% | 19% | 3% |
+| Yaxel Lendeborg, GSW | 13% | 19% | 4% |
+| Caleb Wilson, CHI | 11% | 19% | 6% |
+| Reed Sheppard, HOU | 10% | 17% | 8% |
+| Keaton Wagler, LAC | 5% | 17% | 6% |
 
 ## Growth for everyone
 
