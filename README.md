@@ -27,9 +27,9 @@ python -m src.ingest.options
 python -m src.ingest.prospects
 python -m src.draft.potential
 python -m src.draft.second_contract
+python -m src.draft.later
 python -m src.draft.weights
 python -m src.draft.injury
-python -m src.draft.later
 python -m src.draft.pool
 python -m src.draft.protect
 python -m pytest
