@@ -1,0 +1,13 @@
+# Which columns of data/processed/features.parquet the price model uses.
+# `lagged` columns exist as _lag1, _lag2 and _lag3: last completed season, then one and two before.
+lagged:
+  core: [minutes, games_share, o_lebron, d_lebron, pts36, reb36, ast36, stl36, blk36, tov36, ts_pct, playoff_minutes]
+  # Used for the last season only. Lags 2 and 3 are in the table if we want them.
+  detail: [on_ball_pct, pot_ast100, creation_share, roll_man_share, off_screen_share, screen_assists_rel,
+           deflections_rel, contested_shots_rel, box_outs_rel, rim_fg_diff, o_dpm, d_dpm]
+profile: [age, height_in, position, nba_seasons, years_with_team, same_team]
+contract_history: [prev_salary_cap_pct, prev_salary_missing, waived_last_year]
+injury: [injury_spells_3y, injury_days_3y, injury_missing]
+team: [team_win_pct, team_payroll_cap_pct, team_age, team_position_minutes]
+# Built but switched off. Test with and without before deciding.
+optional: [draft_pick, undrafted]
