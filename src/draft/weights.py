@@ -1,7 +1,9 @@
-"""Learn how much teams weigh a player's salary against his worth, from team option decisions.
+"""Learn how much teams weigh a player's salary and his potential against his worth, from team option decisions.
 
-chance of keeping = logistic(a * predicted price - b * salary + c * rookie-scale + d)
+chance of keeping = logistic(a * predicted price + g * upside - b * salary + c * rookie-scale + d)
 alpha = b / a: how many points of worth one point of salary cancels out.
+gamma = g / a: how many points of worth now one point of upside is worth.
+upside = predicted second contract - predicted price, for players on rookie deals. Zero for everyone else.
 """
 import json
 
@@ -11,6 +13,7 @@ import yaml
 from scipy.optimize import minimize
 from scipy.stats import rankdata
 
+from src.draft import potential, second_contract
 from src.features.build import build, feature_columns, load_sources
 from src.ingest.contracts import OUT
 from src.models import price
@@ -57,21 +60,22 @@ def auc(y, s):
 
 
 def learn(x):
-    full = ["price", "salary_pct", "rookie_scale"]
+    full = ["price", "salary_pct", "upside", "rookie_scale"]
     w = fit(x, full)
     rng, ids = np.random.default_rng(0), x.player_id.unique()
     groups = {p: g for p, g in x.groupby("player_id")}
-    ratio = []
+    ratio, grow = [], []
     for _ in range(400):
         b = fit(pd.concat([groups[p] for p in rng.choice(ids, len(ids))]), full)
         ratio.append(-b["salary_pct"] / b["price"] if b["price"] > 0 else np.nan)
+        grow.append(b["upside"] / b["price"] if b["price"] > 0 else np.nan)
     out = {"decisions": len(x), "declined": int((x.exercised == 0).sum()), "weights": w, "alpha": -w["salary_pct"] / w["price"],
-           "alpha_range": [float(v) for v in np.nanpercentile(ratio, [2.5, 97.5])], "failed_resamples": int(np.isnan(ratio).sum())}
+           "alpha_range": [float(v) for v in np.nanpercentile(ratio, [2.5, 97.5])], "gamma": w["upside"] / w["price"], "gamma_range": [float(v) for v in np.nanpercentile(grow, [2.5, 97.5])], "failed_resamples": int(np.isnan(ratio).sum())}
     old, new = x[x.year < CHECK_FROM], x[x.year >= CHECK_FROM]
     y = new.exercised.to_numpy()
     ll = lambda p: float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
     out["check"] = {"n": len(new), "declined": int((y == 0).sum())}
-    for name, cols in {"learned": full, "price_only": ["price", "rookie_scale"], "salary_only": ["salary_pct", "rookie_scale"], "rookie_scale_only": ["rookie_scale"]}.items():
+    for name, cols in {"learned": full, "growth_for_all": ["price", "salary_pct", "growth", "rookie_scale"], "no_potential": ["price", "salary_pct", "rookie_scale"], "price_only": ["price", "rookie_scale"], "salary_only": ["salary_pct", "rookie_scale"], "rookie_scale_only": ["rookie_scale"]}.items():
         p = chance(new, fit(old, cols))
         out["check"][name] = {"auc": auc(y, p), "log_loss": ll(p)}
         for k, g in new.assign(p=p).groupby("rookie_scale"):
@@ -80,8 +84,15 @@ def learn(x):
 
 
 def main():
-    x = decisions(load_sources(), price.load())
-    x[["contract_id", "player_id", "team", "decision_date", "year", "rookie_scale", "salary_pct", "price", "exercised"]].to_parquet(OUT / "option_prices.parquet", index=False)
+    src, deals = load_sources(), price.load()
+    x = decisions(src, deals)
+    x["growth"] = potential.growth(potential.seasons_played(src), deals, x)
+    print("no forecast, left out:", int(x.growth.isna().sum()))
+    x = x[x.growth.notna()].reset_index(drop=True)
+    second = second_contract.at_decisions(pd.read_parquet(OUT / "rookie_stats.parquet"), x)
+    x["upside"] = (second - x.price).where(x.rookie_scale, 0.0)
+    assert x.upside.notna().all()
+    x[["contract_id", "player_id", "team", "decision_date", "year", "rookie_scale", "salary_pct", "price", "growth", "upside", "exercised"]].to_parquet(OUT / "option_prices.parquet", index=False)
     out = learn(x)
     (OUT / "weights.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))

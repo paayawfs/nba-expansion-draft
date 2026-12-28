@@ -42,7 +42,7 @@ def test_each_player_appears_once_with_a_salary_and_price():
 
 
 def player(price, pcts, codes):
-    d = {"price": price}
+    d = {"price": price, "upside": 0.0, **{f"growth_{k}": 0.0 for k in (1, 2, 3, 4)}}
     for i, y in enumerate(dp.YEARS):
         d[f"pct_{y}"], d[f"code_{y}"] = (pcts + [0] * 5)[i], (codes + [None] * 5)[i]
     return next(pd.DataFrame([d]).itertuples())
@@ -59,7 +59,7 @@ def test_later_seasons_follow_the_options():
 
 def test_long_bad_deals_score_below_short_ones():
     p = pd.DataFrame([player(0.05, [0.2], []), player(0.05, [0.2, 0.2, 0.2], [])])
-    s = score(p, 0.4, 0.015, 0.25)
+    s = score(p, 0.4, 1, 0.015, 0.25)
     assert s[1] < s[0]
 
 

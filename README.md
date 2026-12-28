@@ -2,12 +2,12 @@
 
 Predicts which eight players each NBA team would protect in an expansion draft, learning player value from real contracts.
 
-**Status:** contracts table, features, price model and protection lists are built. See `reports/protection_lists.md`.
+**Status:** contracts table, features, price model, player potential and protection lists are built. See `reports/protection_lists.md`.
 
 - `src/ingest`: contracts table from signings, salaries and signed terms
 - `src/features`: one row of features per contract, using only what was known before signing
 - `src/models`: price model and baseline
-- `src/draft`: eligible players, learned salary weight and protection lists
+- `src/draft`: eligible players, predicted second contracts, learned weights and protection lists
 - `config`: draft rules, feature list and hand-checked corrections
 - `reports`: data audit, contract checks and feature checks, price model results
 
@@ -24,6 +24,9 @@ python -m src.models.price tune
 python -m src.models.price test
 python -m src.models.price explain
 python -m src.ingest.options
+python -m src.ingest.prospects
+python -m src.draft.potential
+python -m src.draft.second_contract
 python -m src.draft.weights
 python -m src.draft.pool
 python -m src.draft.protect

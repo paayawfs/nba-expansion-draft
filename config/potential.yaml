@@ -1,0 +1,5 @@
+# Growth model: how a player's worth changes over the next one to four years.
+# Chosen on forecasts made after 2018-2020, judged on seasons up to 2022.
+# Built but not used, because they did not help: body, before the NBA.
+groups: [basic, skills, improvement, role and health]
+model: {num_leaves: 16, min_data_in_leaf: 80, learning_rate: 0.03, feature_fraction: 0.6, lambda_l2: 10, rounds: 150}

@@ -80,10 +80,11 @@ def profiles(info, totals):
     out["height_in"] = last.PLAYER_HEIGHT_INCHES.reindex(out.index).fillna(out.height_in)
     out["draft_pick"] = pd.to_numeric(last.DRAFT_NUMBER, errors="coerce").reindex(out.index).where(nba, out.draft_pick)
     out["draft_pick"] = out.draft_pick.where(out.draft_pick > 0)
+    out["draft_year"] = pd.to_numeric(last.DRAFT_YEAR, errors="coerce").reindex(out.index)
     return out
 
 
-TOTALS = ["PLAYER_ID", "year", "TEAM_ABBREVIATION", "GP", "W", "MIN", "AGE", "PLAYER_HEIGHT_INCHES", "DRAFT_NUMBER", "TS_PCT", "OffPoss",
+TOTALS = ["PLAYER_ID", "year", "TEAM_ABBREVIATION", "GP", "W", "MIN", "AGE", "PLAYER_HEIGHT_INCHES", "DRAFT_NUMBER", "DRAFT_YEAR", "TS_PCT", "OffPoss",
           "POTENTIAL_AST", "on-ball-time%", "O_LEBRON", "D_LEBRON", "DARKO_O_DPM", "DARKO_D_DPM", "Pos", "less_6ft_def_PLUSMINUS",
           "less_6ft_def_FGA_LT_06"] + RATES + list(HUSTLE)
 
