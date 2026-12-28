@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from src.ingest.contracts import OUT, RAW, ROOT, SEASON, load_feed, load_salaries, season_of
+from src.ingest.contracts import CURRENT, OUT, RAW, ROOT, SEASON, load_current, load_feed, load_salaries, season_of
 from src.ingest.names import norm
 
 SITE = RAW / "site_data"
@@ -107,6 +107,11 @@ def load_sources():
 
     feed = load_feed()
     sal, _, _, _, lookup, *_ = load_salaries(feed)
+    # The salary history stops last season. Pay for the season under way comes from the current contracts.
+    for pid, deals in load_current(lookup)[0].items():
+        now = [r["seasons"][CURRENT][0] for r in deals if not r["dead"] and CURRENT in r["seasons"]]
+        if now:
+            sal[(pid, CURRENT)] = (max(now), "current_contracts")
     src["salary"] = pd.DataFrame([(p, y, s) for (p, y), (s, _) in sal.items()], columns=["player_id", "season", "salary"])
     src["waivers"] = feed[feed.kind == "Waive"][["player_id", "date"]]
     a = pd.read_csv(RAW / "injuries/injuries_2010-2020.csv", parse_dates=["Date"])
@@ -252,7 +257,7 @@ def feature_columns(optional=False):
     """The columns the price model reads."""
     c = yaml.safe_load((ROOT / "config/features.yaml").read_text())
     cols = [f"{x}_lag{k}" for k in (1, 2, 3) for x in c["lagged"]["core"]] + [f"{x}_lag1" for x in c["lagged"]["detail"]]
-    for group in ("profile", "contract_history", "injury", "team"):
+    for group in ("profile", "contract_history", "team"):
         cols += c[group]
     return cols + (c["optional"] if optional else [])
 

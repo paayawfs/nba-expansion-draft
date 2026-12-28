@@ -124,3 +124,8 @@ def test_injury_days_skip_the_summer():
     from src.features.build import injury_features
     log = {1: pd.DataFrame({"date": pd.to_datetime(["2022-04-26", "2022-11-06"]), "out": [True, False], "injury": [True, False]})}
     assert injury_features(log, 1, pd.Timestamp("2023-07-07"))[:2] == (1, (PLAYOFF_END[2022] - pd.Timestamp("2022-04-26")).days)
+
+
+def test_extensions_know_the_running_salary():
+    ext = F[F.contract_id.str.endswith("extension")]
+    assert ext.prev_salary_missing.mean() < 0.01

@@ -2,3 +2,6 @@ pandas==2.3.3
 pyarrow==21.0.0
 pytest
 pyyaml
+xgboost==2.1.4
+lightgbm==4.6.0
+scipy
