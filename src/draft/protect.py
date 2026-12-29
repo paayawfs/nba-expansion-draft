@@ -1,5 +1,6 @@
-"""Stage 2: score every eligible player and pick who each team protects."""
+"""Stage 2: score every eligible player and pick who each team protects. Add `free_agents` for the what-if version."""
 import json
+import sys
 from functools import partial
 
 import numpy as np
@@ -53,8 +54,9 @@ def protect(pool, s, r):
     return out
 
 
-def main():
-    r, pool = rules(), pd.read_parquet(OUT / "draft_pool.parquet")
+def main(free_agents=False):
+    end = "_free_agents" if free_agents else ""
+    r, pool = rules(), pd.read_parquet(OUT / f"draft_pool{end}.parquet")
     alpha, gamma, line, (low, high), (g_low, g_high), rule, tried = learned()
     beta = json.loads((OUT / "later.json").read_text())["weights"]
     unhurt = pool.assign(price=pool.price_before_injury_rule)
@@ -81,15 +83,16 @@ def main():
     pool["depends_on_this_season"] = picks["last season only"] != pool.protected
     pool["rank"] = pool.groupby("team").score.rank(ascending=False, method="first").astype(int)
     pool = pool.sort_values(["team", "rank"])
-    pool.to_parquet(OUT / "protection.parquet", index=False)
-    same.to_csv(OUT / "protection_runs.csv")
+    pool.to_parquet(OUT / f"protection{end}.parquet", index=False)
+    same.to_csv(OUT / f"protection_runs{end}.csv")
     keep = ["team", "rank", "player", "protected", "status", "age", "price", f"pct_{FIRST}", "hurt", "rookie_deal", "second", "upside", "now_value", "later_value", "score",
             "close_call", "depends_on_alpha", "depends_on_later", "depends_on_upside", "depends_on_this_season"]
+    keep += ["free_agent"] if free_agents else []
     names = {f"pct_{FIRST}": "salary", "price": "production_salary", "second": "predicted_second_contract"}
-    pool[keep].rename(columns=names).round(4).to_csv(ROOT / "reports/protection_lists.csv", index=False)
+    pool[keep].rename(columns=names).round(4).to_csv(ROOT / f"reports/protection_lists{end}.csv", index=False)
     print(f"alpha {alpha:.2f} gamma {gamma:.2f} line {line:.4f} protected {int(pool.protected.sum())} exposed {int((~pool.protected).sum())}")
     print(same)
 
 
 if __name__ == "__main__":
-    main()
+    main("free_agents" in sys.argv[1:])

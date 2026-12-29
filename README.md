@@ -32,6 +32,8 @@ python -m src.draft.weights
 python -m src.draft.injury
 python -m src.draft.pool
 python -m src.draft.protect
+python -m src.draft.pool free_agents
+python -m src.draft.protect free_agents
 python -m pytest
 ```
 

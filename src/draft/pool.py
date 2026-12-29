@@ -1,4 +1,9 @@
-"""Who each team could protect or lose in June 2027, what he is owed, and what he is worth."""
+"""Who each team could protect or lose in June 2027, what he is owed, and what he is worth.
+
+`python -m src.draft.pool free_agents` builds a what-if version that keeps each expiring player for 2027-28 at his current salary.
+"""
+import sys
+
 import numpy as np
 import pandas as pd
 import yaml
@@ -122,6 +127,14 @@ def seasons_with(pid, team, stints):
     return n
 
 
+def keep_free_agents(d):
+    """What if: every unrestricted free agent stays with his team for one more season at his current salary."""
+    d, ufa = d.copy(), d.status == "UFA"
+    d.loc[ufa, f"salary_{FIRST}"], d.loc[ufa, f"code_{FIRST}"] = d.salary_now[ufa], None
+    d["free_agent"], d.loc[ufa, "status"] = ufa, "one-year what-if"
+    return d
+
+
 def eligible(d, r):
     bad = pd.Series(False, index=d.index)
     for status, allowed in (("UFA", r["ufa_eligible"]), ("RFA", r["rfa_eligible"]), ("two-way", r["two_way_eligible"]),
@@ -130,8 +143,9 @@ def eligible(d, r):
     return ~bad
 
 
-def main():
+def main(free_agents=False):
     r, d = rules(), current_players()
+    d = keep_free_agents(d) if free_agents else d.assign(free_agent=False)
     d["eligible"] = eligible(d, r)
     pool = d[d.eligible].copy()
     assert pool.player_id.notna().all(), pool[pool.player_id.isna()].player.tolist()
@@ -182,10 +196,11 @@ def main():
     pool["minutes"], pool["games_share"] = f.minutes_lag1.fillna(0).to_numpy(), f.games_share_lag1.fillna(0).to_numpy()
     pool["minutes_last_season"], pool["age"] = f.minutes_lag2.fillna(0).to_numpy(), f.age.to_numpy()
     pool["seasons_finished"] = g.nba_seasons.to_numpy()
-    pool.to_parquet(OUT / "draft_pool.parquet", index=False)
-    d.to_parquet(OUT / "current_players.parquet", index=False)
+    pool.to_parquet(OUT / ("draft_pool_free_agents.parquet" if free_agents else "draft_pool.parquet"), index=False)
+    if not free_agents:
+        d.to_parquet(OUT / "current_players.parquet", index=False)
     print("players", len(d), d.status.value_counts().to_dict(), "eligible", len(pool))
 
 
 if __name__ == "__main__":
-    main()
+    main("free_agents" in sys.argv[1:])

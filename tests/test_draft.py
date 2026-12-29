@@ -50,6 +50,23 @@ def player(price, pcts, codes):
     return next(pd.DataFrame([d]).itertuples())
 
 
+def test_free_agent_version_adds_one_year_at_current_salary():
+    r, f = dp.rules(), pd.read_parquet(OUT / "protection_free_agents.parquet")
+    d = pd.read_parquet(OUT / "current_players.parquet")
+    fa = f[f.free_agent]
+    assert set(fa.player_id) == set(d[d.status == "UFA"].player_id) and set(f[~f.free_agent].player_id) == set(POOL.player_id)
+    assert (fa[f"salary_{dp.FIRST}"] == fa.salary_now).all() and (fa.salary_now > 0).all()
+    assert (fa[[f"pct_{y}" for y in dp.YEARS if y > dp.FIRST]] == 0).all().all() and (fa.later_value == 0).all()
+    assert not f.status.isin(["UFA", "two-way"]).any() and f.player_id.is_unique
+    assert (f.groupby("team").protected.sum() <= r["protected_slots"]).all() and ((~f.protected).groupby(f.team).sum() >= r["min_exposed"]).all()
+
+
+def test_free_agent_version_leaves_everyone_elses_score_alone():
+    f = pd.read_parquet(OUT / "protection_free_agents.parquet")
+    a, b = POOL.set_index("player_id").score, f[~f.free_agent].set_index("player_id").score
+    assert np.allclose(a, b.reindex(a.index))
+
+
 def test_later_seasons_follow_the_options():
     v = lambda *a: season_values(player(*a), 0.4, 0.015)
     assert len(v(0.05, [0.2, 0.2, 0.2], [])) == 3  # bad money that is guaranteed all counts

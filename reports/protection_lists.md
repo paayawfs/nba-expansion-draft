@@ -95,6 +95,36 @@ Players who were declined and then re-signed by the same team are left out. So a
 - **Which stats are used matters more than any weight**, within the likely ranges.
 - The CSV also flags the 132 players whose status changes anywhere between a salary weight of 0 and 1.
 
+## What if expiring players stayed one more year?
+
+The lists above leave out 95 players whose contracts end in 2027, because their teams would have no 2027-28 contract to protect. This version keeps each of them with his team for 2027-28 at his 2026-27 salary, with nothing owed after that. Restricted free agents stay at their qualifying offers, as before. **It is a what-if, not a forecast:** many of these players would sign for a very different amount.
+
+28 of the 95 would be protected. In total 240 players are protected and 196 exposed. Full lists are in `protection_lists_free_agents.csv`.
+
+| Team | Expiring players now protected | Pushed out |
+|---|---|---|
+| ATL | C.J. McCollum | Corey Kispert |
+| CHA | Moussa Diabate | Sion James |
+| CHI | Jalen Smith | Noa Essengue |
+| DEN | Cameron Johnson, Kris Dunn, Derrick Jones | Trevon Brazile, Spencer Jones |
+| DET | Paul Reed | Isaiah Joe |
+| GSW | Brandon Williams, Draymond Green | Will Richard, Al Horford |
+| HOU | Fred VanVleet | Marcus Smart |
+| LAC | Brook Lopez, Max Strus | Isaiah Jackson, Yanic Konan Niederhauser |
+| LAL | Jake LaRavia, Matisse Thybulle | Bronny James, Adou Thiero |
+| MEM | G.G. Jackson | Isaiah Stewart |
+| MIA | Davion Mitchell, Simone Fontecchio | Myron Gardner, Klay Thompson |
+| MIL | Tyler Herro | Bogoljub Marković |
+| MIN | Nah'Shon Hyland | Terrence Shannon |
+| NOP | Michael Porter | Karlo Matkovic |
+| NYK | Miles McBride | Jose Alvarado |
+| ORL | Goga Bitadze | Kevin Porter |
+| PHI | Dominick Barlow | Ariel Hukporti |
+| PHX | Miles Bridges | Jordan Goodwin |
+| POR | Sidy Cissoko | Ja Morant |
+| SAC | De'Andre Hunter, Zach LaVine | Emanuel Sharp, Alex Karaban |
+| TOR | R.J. Barrett | Jamison Battle |
+
 ## Assumptions
 
 The weights in the score are learned or measured, not picked by hand. The shape of the score is still a design choice: for example, using how often players stay as the weight on later seasons, and giving upside only to first-round picks. The rest is about a draft and a season that have not happened yet.
